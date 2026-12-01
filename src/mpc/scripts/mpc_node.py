@@ -223,7 +223,9 @@ class MPC(ExperimentNodeMixin, Node):
         if elapsed >= self.virtual_lane_change_delay:
             target_offset = self.virtual_lane_width
 
-        step_distance = max(abs(state.v), self.virtual_reference_speed, 0.1) * self.config.DTK
+        # Keep the position and speed targets consistent. Using measured speed
+        # here makes an overspeeding vehicle chase an equally fast reference.
+        step_distance = self.virtual_reference_speed * self.config.DTK
         for i in range(self.config.TK + 1):
             x, y = self.virtual_point(current_s + i * step_distance, target_offset)
             ref_traj[0, i] = x

@@ -1,6 +1,6 @@
-# MPC and RPC Run Logs
+# MPC, RPC and DPC Run Logs
 
-The Python MPC node and RPC node use the same RB-gated experiment workflow.
+The Python MPC, RPC and DPC nodes use the same RB-gated experiment workflow.
 Logging is enabled by default. Each file begins with the first successfully
 published controller command, after computational warmup and vehicle startup.
 
@@ -10,7 +10,8 @@ published controller command, after computational warmup and vehicle startup.
    bringup nodes. The controller runs `warmup_iterations` synthetic calculations
    before creating its drive publisher or accepting joystick input. MPC compiles
    and solves dummy optimization problems; RPC runs dummy inference and model
-   rollouts. No real scene, drive commands, or experiment CSVs are produced by
+   rollouts; DPC infers dummy control sequences and propagates them without
+   additional network calls. No real scene, drive commands, or experiment CSVs are produced by
    warmup. The node then waits in `WAITING`.
 2. Hold RB (button index 5). If measured speed is below the startup target and
    `startup_boost_speed` exceeds the startup target, enter `BOOSTING`. Send a
@@ -180,6 +181,48 @@ Each row contains:
 The exact number of sequence columns follows the configured/checkpoint horizon.
 State order is `[x, y, v, yaw]`; control order is
 `[acceleration, steering_angle]`. All values use SI units.
+
+## MPC virtual-reference speed consistency
+
+In the virtual-road mode launched by `mpc_launch.py`, future MPC reference
+positions advance by `virtual_reference_speed * DTK` per model step. The
+reference speed field uses the same `virtual_reference_speed`. The first
+reference position remains anchored to the vehicle's current longitudinal
+projection onto the scene road, with the existing lane-change offset.
+
+Measured vehicle speed no longer increases the spacing of future MPC reference
+positions. This prevents an overspeeding vehicle from being asked to keep up
+with reference positions that advance faster than the requested speed. Even
+targets below 0.1 m/s use their requested spacing without a hidden speed floor.
+
+The startup sequence, lane-change delay, MPC weights, command limits, speed
+command conversion, topics, and CSV schema are unchanged. This correction does
+not alter RPC, the separate MPC-CBF node, or waypoint-following mode. Commands
+still come from the MPC acceleration output; they are not hard-clamped to the
+reference speed. Actual vehicle speed tracking must be checked on the car.
+
+## DPC sequence deployment
+
+Build with `colcon build --packages-select dpc`, source the workspace, and run
+`ros2 run dpc verify_model.py` before `ros2 launch dpc dpc_launch.py`.
+The supplied DPC checkpoint predicts all eight controls in one inference. Only
+its first control drives the car; prediction visualization and CSV states use
+the whole already-inferred sequence with a 0.2 s model step. Files use the
+`DPC_` prefix and the same CSV schema and per-experiment lifecycle described here.
+
+For DPC, `control_inference_ms` measures a whole-sequence network evaluation;
+`prediction_rollout_ms` measures model propagation without further inference.
+Following the supplied deployment bundle, acceleration-to-speed conversion uses
+the actual `control_period` (0.1 s by default), not the separate 0.2 s prediction
+step. Existing MPC/RPC conversions are unchanged; this difference must be kept
+in mind when comparing experiments. DPC reference positions use target-speed
+spacing as in the corrected MPC virtual-road reference.
+
+The existing 0.6 m/s reference and 0.3 m lane shift remain the DPC scene defaults.
+The provided model's training speed grid is 1--5 m/s and its example lane shift
+is 0.8 m. These default low-speed tests are not guaranteed by that training
+coverage. See `src/dpc/README.md` and the unchanged model card for deployment
+limits, rear-axle pose requirements, and the hardware verification procedure.
 
 ## ROS parameters
 

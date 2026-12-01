@@ -1,0 +1,92 @@
+{
+  "state_order": [
+    "x_m",
+    "y_m",
+    "speed_mps",
+    "yaw_rad"
+  ],
+  "control_order": [
+    "acceleration_mps2",
+    "steering_angle_rad"
+  ],
+  "reference_device": "cpu",
+  "absolute_tolerance": 1e-05,
+  "relative_tolerance": 0.0001,
+  "samples": [
+    {
+      "name": "lane_change_acceleration",
+      "state": [
+        0,
+        0.4,
+        2,
+        0
+      ],
+      "y_ref": 1.2,
+      "v_ref": 4,
+      "expected_control": [
+        2.999999523162842,
+        0.19294854998588562
+      ]
+    },
+    {
+      "name": "lane_change_deceleration",
+      "state": [
+        0,
+        1.2,
+        4,
+        0
+      ],
+      "y_ref": 0.4,
+      "v_ref": 2,
+      "expected_control": [
+        -2.9998230934143066,
+        -0.36964720487594604
+      ]
+    },
+    {
+      "name": "lane_keep",
+      "state": [
+        0,
+        0.4,
+        2,
+        0
+      ],
+      "y_ref": 0.4,
+      "v_ref": 2,
+      "expected_control": [
+        0.043701156973838806,
+        0.0010849375976249576
+      ]
+    },
+    {
+      "name": "low_speed_with_yaw",
+      "state": [
+        0,
+        0.4,
+        1,
+        -0.25
+      ],
+      "y_ref": 1.2,
+      "v_ref": 1,
+      "expected_control": [
+        1.8552584648132324,
+        0.3520304560661316
+      ]
+    },
+    {
+      "name": "high_speed_with_yaw",
+      "state": [
+        0,
+        1.2,
+        5,
+        0.125
+      ],
+      "y_ref": 0.4,
+      "v_ref": 5,
+      "expected_control": [
+        0.7546436786651611,
+        -0.1870223581790924
+      ]
+    }
+  ]
+}

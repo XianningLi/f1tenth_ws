@@ -1,0 +1,169 @@
+{
+  "format_version": 1,
+  "model_name": "F1TENTH DPC",
+  "bundle_date": "2026-11-30",
+  "checkpoint": "models/dpc.pt",
+  "checkpoint_sha256": "d8e9d74a02726a7ac90d4ace17516a1df3e5793e46273b29666ec735fb40f26c",
+  "entry_point": "run_inference.py",
+  "api": "run_inference.DPCController.act",
+  "runtime_dependencies": [
+    "numpy>=1.24,<3",
+    "torch>=2.5,<3"
+  ],
+  "verified_source_environment": {
+    "python": "3.11.15",
+    "numpy": "2.4.6",
+    "torch": "2.5.1+cu121",
+    "operating_system": "Windows"
+  },
+  "tested_on_target_device": false,
+  "architecture": {
+    "input_dim": 6,
+    "hidden_layers": [
+      256,
+      256,
+      256
+    ],
+    "activation": "GELU",
+    "output_shape": [
+      "batch",
+      8,
+      2
+    ],
+    "output_scaling": "tanh * [max_accel, max_steer]"
+  },
+  "interface": {
+    "state": {
+      "order": [
+        "x",
+        "y",
+        "speed",
+        "yaw"
+      ],
+      "units": [
+        "m",
+        "m",
+        "m/s",
+        "rad"
+      ],
+      "position_reference": "rear axle center",
+      "frame": "straight road frame; x forward, y left",
+      "yaw": "relative to road heading, counterclockwise positive"
+    },
+    "references": {
+      "lateral_reference": "lane center y in the same road frame, m",
+      "speed_reference": "forward speed, m/s"
+    },
+    "network_features": [
+      "x_relative",
+      "y_error",
+      "speed",
+      "yaw",
+      "y_reference_relative",
+      "speed_reference"
+    ],
+    "feature_values": [
+      "0",
+      "y - lateral_reference",
+      "speed",
+      "wrap(yaw)",
+      "0",
+      "speed_reference"
+    ],
+    "additional_normalization": null,
+    "act_return_order": [
+      "acceleration_mps2",
+      "steering_angle_rad"
+    ],
+    "steering_sign_in_model": "left positive",
+    "horizon_steps": 8,
+    "prediction_step_s": 0.2,
+    "control_period_s": 0.1,
+    "execution": "apply the first control and recompute from the latest state every control period",
+    "speed_interface_example": "clip(measured_speed + acceleration * actual_command_period, 0, 6)"
+  },
+  "vehicle": {
+    "length": 0.58,
+    "width": 0.31,
+    "wheelbase": 0.33,
+    "min_speed": 0.0,
+    "max_speed": 6.0,
+    "max_accel": 3.0,
+    "max_steer": 0.4189
+  },
+  "mpc_training_cost": {
+    "horizon": 8,
+    "model_dt": 0.2,
+    "control_period": 0.1,
+    "q": [
+      100.0,
+      100.0,
+      5.5,
+      50.0
+    ],
+    "qf": [
+      13.5,
+      13.5,
+      5.5,
+      13.0
+    ],
+    "r": [
+      0.01,
+      100.0
+    ],
+    "rd": [
+      0.01,
+      100.0
+    ],
+    "max_dsteer": 3.141592653589793,
+    "linearization_iterations": 1,
+    "linearize_at_predicted_steer": false,
+    "solver": "cvxpy"
+  },
+  "training": {
+    "epochs": 200,
+    "batch_size": 512,
+    "learning_rate": 0.0001,
+    "weight_decay": 0.0,
+    "hidden_size": 256,
+    "seed": 42,
+    "num_workers": 0,
+    "best_epoch": 197,
+    "best_test_loss": 64.62002917480469,
+    "train_rows": 16000,
+    "test_rows": 4000,
+    "initial_and_target_speed_grid_mps": [
+      1,
+      2,
+      3,
+      4,
+      5
+    ],
+    "initial_yaw_grid_rad": [
+      -0.25,
+      -0.125,
+      0,
+      0.125,
+      0.25
+    ],
+    "test_split_used_for_checkpoint_selection": true
+  },
+  "simulation_validation": {
+    "scenarios": 100,
+    "duration_per_scenario_s": 4.0,
+    "summary": {
+      "mean_speed_rmse_mps": 0.4623585200907747,
+      "mean_lateral_rmse_m": 0.16296582449414707,
+      "mean_terminal_speed_error_abs_mps": 0.00822231819795003,
+      "mean_terminal_lateral_error_abs_m": 0.0032454653979858616,
+      "mean_average_compute_time_s": 0.0001633117500823574
+    },
+    "details": "evidence/dpc_validation.json"
+  },
+  "scope": {
+    "task": "straight-lane lane-center and speed tracking; lane changes",
+    "arbitrary_curved_track_or_waypoints_trained": false,
+    "obstacle_collision_or_track_boundary_constraints": false,
+    "real_vehicle_deployment_validated": false
+  }
+}

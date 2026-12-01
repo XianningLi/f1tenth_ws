@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 
 
-@pytest.fixture(params=["rpc", "mpc"])
+@pytest.fixture(params=["rpc", "mpc", "dpc"])
 def experiment(request):
     return pytest.importorskip(request.param + ".experiment")
 
@@ -565,6 +565,8 @@ def test_experiment_modules_stay_identical():
     from pathlib import Path
 
     assert Path(rpc_module.__file__).read_bytes() == Path(mpc_module.__file__).read_bytes()
+    dpc_module = pytest.importorskip("dpc.experiment")
+    assert Path(rpc_module.__file__).read_bytes() == Path(dpc_module.__file__).read_bytes()
 
 
 def test_real_controller_callbacks_gate_scene_solve_and_csv(node, experiment, tmp_path):
@@ -609,6 +611,10 @@ def test_real_controller_callbacks_gate_scene_solve_and_csv(node, experiment, tm
         "rollout_policy": rollout_policy,
         "make_warmup_inputs": experiment.make_warmup_inputs,
     }
+    if package == "dpc":
+        from dpc.dynamics import acceleration_to_speed_command, rollout_sequence
+        scope.update(rollout_sequence=rollout_sequence,
+                     acceleration_to_speed_command=acceleration_to_speed_command)
     module = ast.Module(body=[ast.parse("from __future__ import annotations").body[0],
                               controller_class], type_ignores=[])
     exec(compile(module, str(source), "exec"), scope)
@@ -641,7 +647,7 @@ def test_real_controller_callbacks_gate_scene_solve_and_csv(node, experiment, tm
         if node.fail_backend:
             raise RuntimeError("simulated inference failure")
         backend_calls.append("inference")
-        return np.zeros(2)
+        return np.array([0.5, 0.02]) if package == "dpc" else np.zeros(2)
 
     def solve(reference, state, *args):
         if node.fail_backend:
@@ -653,6 +659,7 @@ def test_real_controller_callbacks_gate_scene_solve_and_csv(node, experiment, tm
     node.controller = SimpleNamespace(
         horizon=2, model_dt=0.2,
         vehicle=VehicleLimits(0.33, 0.0, 6.0, 3.0, 0.4189), act=act,
+        predict_sequence=lambda features: np.repeat(act(features)[:, None], 2, axis=1),
     )
     node.config = SimpleNamespace(NXK=4, TK=2, DTK=0.2, MIN_SPEED=0.0, MAX_SPEED=6.0)
     node.linear_mpc_control = solve
@@ -703,6 +710,12 @@ def test_real_controller_callbacks_gate_scene_solve_and_csv(node, experiment, tm
     assert rows[0]["experiment_time_sec"] == "0.0"
     assert rows[0]["reference_0_y"] == "20.0"
     assert rows[0]["state_x"] == "10.0"
+    if package == "dpc":
+        # A single inferred sequence supplies the command and the whole rollout.
+        assert backend_calls == ["inference"]
+        assert float(rows[0]["command_speed"]) == pytest.approx(0.65)
+        assert float(rows[0]["predicted_1_v"]) == pytest.approx(0.7)
+        assert float(rows[0]["predicted_control_0_acceleration"]) == pytest.approx(0.5)
 
     cycle(2.2, 10.1, rb=False)
     assert node.run_logger is None
