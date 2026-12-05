@@ -9,12 +9,12 @@ def generate_launch_description():
     log_directory = LaunchConfiguration("log_directory")
     save_run_data = LaunchConfiguration("save_run_data")
     experiment_defaults = {
-        "virtual_reference_speed": "0.6",
+        "virtual_reference_speed": "2.0",
         "virtual_lane_width": "0.3",
         "virtual_road_length": "5.0",
         "virtual_lane_change_delay": "2.0",
         "startup_speed": "-1.0",
-        "startup_acceleration": "0.5",
+        "startup_acceleration": "3.0",
         "startup_zero_speed_threshold": "0.1",
         "startup_stable_duration": "1.0",
         "startup_timeout": "0.0",

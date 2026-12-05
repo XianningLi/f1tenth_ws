@@ -89,7 +89,7 @@ class MPC(ExperimentNodeMixin, Node):
         self.declare_parameter('waypoint_path', '/home/nvidia/Downloads/levine_centerline.csv')
         self.declare_parameter('virtual_lane_width', 0.3)
         self.declare_parameter('virtual_road_length', 5.0)
-        self.declare_parameter('virtual_reference_speed', 0.6)
+        self.declare_parameter('virtual_reference_speed', 2.0)
         self.declare_parameter('virtual_lane_change_delay', 2.0)
         self.declare_parameter('control_period', 0.1)
         self.declare_parameter('warmup_iterations', 3)

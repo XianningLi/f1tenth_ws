@@ -17,8 +17,8 @@ def experiment(request):
 def test_startup_ramp_accumulates_even_when_wheels_are_stopped(experiment):
     gate = experiment.StartupGate(target_speed=1.0)
     assert gate.update(0.0, 0.0, True, True) == 0.0
-    assert gate.update(0.1, 0.0, True, True) == pytest.approx(0.05)
-    assert gate.update(0.2, 0.0, True, True) == pytest.approx(0.1)
+    assert gate.update(0.1, 0.0, True, True) == pytest.approx(0.3)
+    assert gate.update(0.2, 0.0, True, True) == pytest.approx(0.6)
     for index in range(3, 40):
         gate.update(index * 0.1, 0.0, True, True)
     assert gate.command_speed == pytest.approx(1.0)
@@ -75,7 +75,7 @@ def test_moving_vehicle_below_target_keeps_boosting_until_target(experiment):
 def test_boost_can_be_disabled_or_skipped_for_a_higher_target(experiment):
     disabled = experiment.StartupGate(target_speed=0.6, boost_speed=0.0)
     assert disabled.update(0.0, 0.0, True, True) == 0.0
-    assert disabled.update(0.1, 0.0, True, True) == pytest.approx(0.05)
+    assert disabled.update(0.1, 0.0, True, True) == pytest.approx(0.3)
     higher_target = experiment.StartupGate(target_speed=1.2)
     assert higher_target.update(0.0, 0.0, True, True) == 0.0
     assert higher_target.phase == "STARTUP"
@@ -167,6 +167,74 @@ def test_unreachable_target_times_out_instead_of_starting_scenario(experiment):
     assert gate.update(3.0, 0.0, True, True) == 0.0
     assert gate.phase == "ABORTED"
     assert gate.abort_reason == "startup_timeout"
+
+
+def test_two_mps_startup_uses_fast_ramp_without_legacy_low_speed_boost(experiment):
+    gate = experiment.StartupGate(target_speed=2.0)
+    assert gate.acceleration == 3.0
+    for step in range(8):
+        command = gate.update(step * 0.1, min(1.8, step * 0.2), True, True)
+        assert command == pytest.approx(min(2.0, step * 0.3))
+        assert gate.phase == "STARTUP"
+        assert gate.stable_since is None
+    assert gate.command_speed == 2.0
+    assert gate.update(0.8, 2.0, True, True) == 2.0
+    assert gate.phase == "STABILIZING"
+    assert gate.update(1.79, 2.0, True, True) == 2.0
+    assert gate.update(1.81, 2.0, True, True) is None
+    assert gate.phase == "PREPARING"
+
+
+def test_two_mps_startup_waits_for_measured_target_not_just_command(experiment):
+    gate = experiment.StartupGate(target_speed=2.0)
+    for step in range(8):
+        gate.update(step * 0.1, 0.0, True, True)
+    for now in (1.0, 5.0, 16.0, 30.0):
+        assert gate.update(now, 1.9, True, True) == 2.0
+        assert gate.phase == "STARTUP"
+        assert gate.stable_since is None
+    gate.update(30.1, 2.0, True, True)
+    assert gate.update(31.09, 2.0, True, True) == 2.0
+    assert gate.update(31.11, 2.0, True, True) is None
+
+
+def test_two_mps_hold_keeps_existing_near_zero_reset_rule(experiment):
+    gate = experiment.StartupGate(target_speed=2.0)
+    gate.update(0.0, 2.0, True, True)
+    assert gate.update(0.4, 1.8, True, True) == 2.0
+    assert gate.stable_since == 0.0
+    gate.update(0.5, 0.1, True, True)
+    assert gate.stable_since is None
+    gate.update(0.6, 1.9, True, True)
+    assert gate.stable_since is None
+    gate.update(0.7, 2.0, True, True)
+    assert gate.update(1.69, 2.0, True, True) == 2.0
+    assert gate.update(1.71, 2.0, True, True) is None
+
+
+def test_all_node_and_launch_defaults_select_two_mps_fast_startup():
+    import ast
+    from pathlib import Path
+
+    workspace = Path(__file__).resolve().parents[3]
+    for package in ("mpc", "rpc", "dpc"):
+        root = workspace / "src" / package
+        launch = ast.parse((root / "launch" / (package + "_launch.py")).read_text(encoding="utf-8"))
+        defaults = next(ast.literal_eval(item.value) for item in ast.walk(launch)
+                        if isinstance(item, ast.Assign) and any(isinstance(target, ast.Name)
+                           and target.id == "experiment_defaults" for target in item.targets))
+        assert float(defaults["virtual_reference_speed"]) == 2.0
+        assert float(defaults["startup_speed"]) == -1.0
+        assert float(defaults["startup_acceleration"]) == 3.0
+        assert float(defaults["startup_stable_duration"]) == 1.0
+        assert float(defaults["startup_boost_speed"]) < 2.0
+        assert float(defaults["startup_timeout"]) == 0.0
+        node = ast.parse((root / "scripts" / (package + "_node.py")).read_text(encoding="utf-8"))
+        declaration = next(item for item in ast.walk(node) if isinstance(item, ast.Call)
+                           and isinstance(item.func, ast.Attribute) and item.func.attr == "declare_parameter"
+                           and item.args and isinstance(item.args[0], ast.Constant)
+                           and item.args[0].value == "virtual_reference_speed")
+        assert ast.literal_eval(declaration.args[1]) == 2.0
 
 
 @pytest.fixture
@@ -296,6 +364,46 @@ def test_scenario_and_csv_start_only_after_settling_and_restart_per_hold(node, t
     node.write_sample()
     assert node.run_logger.path != first_logger.path
     assert node.run_logger.sample_index == 1
+    node.close_experiment()
+
+
+def test_two_mps_run_up_and_hold_do_not_create_scene_or_csv(node, experiment, tmp_path):
+    node.virtual_reference_speed = 2.0
+    node.setup_experiment(experiment.__name__.split(".")[0].upper(), 2, 6.0, 3.0)
+    assert node.startup_gate.target_speed == 2.0
+    assert node.startup_gate.acceleration == 3.0
+    for step in range(8):
+        assert not node.tick(step * 0.1, speed=min(1.8, step * 0.2))
+        assert node.commands[-1][0] == pytest.approx(min(2.0, step * 0.3))
+        assert node.commands[-1][1] == 0.0
+        assert not node.scenarios
+        assert not list(tmp_path.glob("*.csv"))
+    assert not node.tick(0.8, speed=2.0)
+    assert not node.tick(1.79, speed=2.0)
+    assert not node.scenarios
+    assert not list(tmp_path.glob("*.csv"))
+    assert node.tick(1.81, speed=2.0)
+    assert node.scenarios[0][2] == 2.0
+    assert node.experiment_start_time is None
+    assert node.run_logger is None
+    assert node.publish_controller_command(SimpleNamespace(
+        header=SimpleNamespace(stamp=None),
+        drive=SimpleNamespace(speed=2.0, steering_angle=0.0),
+    ))
+    reference = np.zeros((4, 3))
+    reference[2] = 2.0
+    node.write_run_log(
+        status="ok", timings={}, state=np.array([1.81, 2.0, 2.0, 0.4]),
+        reference=reference, predicted_states=reference,
+        predicted_controls=np.zeros((2, 2)), command_acceleration=0.0,
+        command_steering=0.0, command_speed=2.0,
+    )
+    with node.run_logger.path.open(newline="") as stream:
+        row = next(csv.DictReader(stream))
+    assert row["experiment_time_sec"] == "0.0"
+    assert float(row["state_v"]) == 2.0
+    assert float(row["reference_0_v"]) == 2.0
+    assert float(row["command_speed"]) == 2.0
     node.close_experiment()
 
 
@@ -569,7 +677,8 @@ def test_experiment_modules_stay_identical():
     assert Path(rpc_module.__file__).read_bytes() == Path(dpc_module.__file__).read_bytes()
 
 
-def test_real_controller_callbacks_gate_scene_solve_and_csv(node, experiment, tmp_path):
+@pytest.mark.parametrize("reference_speed", [0.6, 2.0])
+def test_real_controller_callbacks_gate_scene_solve_and_csv(node, experiment, tmp_path, reference_speed):
     """Execute the real callbacks with fake transport and control backends."""
     import ast
     import math
@@ -582,6 +691,8 @@ def test_real_controller_callbacks_gate_scene_solve_and_csv(node, experiment, tm
     )
 
     package = experiment.__name__.split(".")[0]
+    node.virtual_reference_speed = reference_speed
+    node.setup_experiment(package.upper(), 2, 6.0, 3.0)
     source = Path(experiment.__file__).parents[1] / "scripts" / (package + "_node.py")
     tree = ast.parse(source.read_text(encoding="utf-8"))
     controller_class = next(
@@ -687,7 +798,7 @@ def test_real_controller_callbacks_gate_scene_solve_and_csv(node, experiment, tm
                 position=SimpleNamespace(x=x_position, y=20.0),
                 orientation=SimpleNamespace(x=0.0, y=0.0, z=math.sin(0.2), w=math.cos(0.2)),
             )),
-            twist=SimpleNamespace(twist=SimpleNamespace(linear=SimpleNamespace(x=0.6))),
+            twist=SimpleNamespace(twist=SimpleNamespace(linear=SimpleNamespace(x=reference_speed))),
         )
         node.pose_callback(message)
         node.control_callback()
@@ -710,11 +821,13 @@ def test_real_controller_callbacks_gate_scene_solve_and_csv(node, experiment, tm
     assert rows[0]["experiment_time_sec"] == "0.0"
     assert rows[0]["reference_0_y"] == "20.0"
     assert rows[0]["state_x"] == "10.0"
+    assert float(rows[0]["state_v"]) == reference_speed
+    assert float(rows[0]["reference_0_v"]) == reference_speed
     if package == "dpc":
         # A single inferred sequence supplies the command and the whole rollout.
         assert backend_calls == ["inference"]
-        assert float(rows[0]["command_speed"]) == pytest.approx(0.65)
-        assert float(rows[0]["predicted_1_v"]) == pytest.approx(0.7)
+        assert float(rows[0]["command_speed"]) == pytest.approx(reference_speed + 0.05)
+        assert float(rows[0]["predicted_1_v"]) == pytest.approx(reference_speed + 0.1)
         assert float(rows[0]["predicted_control_0_acceleration"]) == pytest.approx(0.5)
 
     cycle(2.2, 10.1, rb=False)

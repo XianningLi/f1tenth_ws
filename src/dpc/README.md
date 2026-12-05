@@ -33,7 +33,7 @@ Optional launch settings:
 
 ```bash
 ros2 launch dpc dpc_launch.py \
-  device:=cpu cpu_threads:=1 virtual_reference_speed:=0.6 \
+  device:=cpu cpu_threads:=1 virtual_reference_speed:=2.0 \
   virtual_lane_width:=0.3 virtual_lane_change_delay:=2.0
 ```
 
@@ -72,9 +72,11 @@ controller package can be built independently:
 
 1. Run three synthetic sequence-inference/rollout warmups, without driving,
    creating the real scene, or writing experiment CSV data.
-2. Hold RB to start. The default breakaway command is 1.0 m/s until measured
-   speed reaches the 0.6 m/s target. Optional boost and startup time limits are
-   disabled by default, as in MPC/RPC.
+2. Hold RB to start. Ramp the speed command at 3.0 m/s^2 to the 2.0 m/s target,
+   with zero steering, and continue requesting 2.0 m/s until measured speed
+   reaches it. Actual physical acceleration depends on the vehicle. The optional
+   1.0 m/s boost is below the target and therefore inactive by default. Optional
+   boost and startup time limits are disabled by default, as in MPC/RPC.
 3. After first reaching the target, keep moving for one second. Only measured
    speed at or below 0.1 m/s resets the timer; reaching the target is required
    again after a near-stop. This is not a tight speed-tolerance check.
@@ -107,10 +109,10 @@ at a time because MPC, RPC and DPC share `/drive` and visualization topics.
 ## Training and physical deployment limits
 
 The supplied model was trained for straight-road lane keeping and lane changes,
-with initial/target speed grid 1, 2, 3, 4 and 5 m/s. The unchanged 0.6 m/s scene
-default is below that training grid, and the current 0.3 m lane shift differs
-from the bundle's 0.8 m example. These settings preserve the existing low-speed
-test workflow, not a claim of validated performance at that operating point.
+with initial/target speed grid 1, 2, 3, 4 and 5 m/s. The default 2.0 m/s scene
+target is in that grid, but the current 0.3 m lane shift differs from the
+bundle's 0.8 m example. Membership in the training speed grid does not establish
+validated real-vehicle performance at this operating point.
 
 The state position must represent the rear-axle center. If odometry refers to
 another point, apply the measured rigid offset upstream before using its pose.

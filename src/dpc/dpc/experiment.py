@@ -1,6 +1,6 @@
 """RB-gated startup, speed settling, and experiment lifecycle.
 
-This module is kept identical in the MPC and RPC packages so either package
+This module is kept identical in the MPC, RPC and DPC packages so each package
 can be built independently. No ROS imports are required for the state machine.
 """
 
@@ -30,7 +30,7 @@ class StartupGate:
     """Reach target speed, then hold motion; only near-zero speed resets the timer."""
 
     target_speed: float
-    acceleration: float = 0.5
+    acceleration: float = 3.0
     zero_speed_threshold: float = 0.1
     stable_duration: float = 1.0
     startup_timeout: float = 0.0
@@ -145,7 +145,7 @@ class StartupGate:
 
 
 class ExperimentNodeMixin:
-    """Use the same startup and logging lifecycle in both ROS controllers."""
+    """Use the same startup and logging lifecycle in all three ROS controllers."""
 
     def setup_experiment(self, prefix, horizon, max_speed, max_accel):
         from rclpy.qos import qos_profile_sensor_data
@@ -156,7 +156,7 @@ class ExperimentNodeMixin:
             "autonomous_button": 5,
             "manual_button": 4,
             "startup_speed": -1.0,
-            "startup_acceleration": 0.5,
+            "startup_acceleration": 3.0,
             "startup_zero_speed_threshold": 0.1,
             "startup_stable_duration": 1.0,
             "startup_timeout": 0.0,
@@ -232,10 +232,16 @@ class ExperimentNodeMixin:
             "%.2f s" % self.startup_gate.startup_timeout
             if self.startup_gate.startup_timeout > 0.0 else "disabled"
         )
+        startup_mode = (
+            "boost %.3f m/s until measured speed reaches target %.3f m/s"
+            % (self.startup_gate.boost_speed, target)
+            if self.startup_gate.boost_speed > target
+            else "ramp %.3f m/s^2 to target %.3f m/s" % (acceleration, target)
+        )
         self.get_logger().info(
-            "Startup boost: %.3f m/s until measured speed reaches target %.3f m/s. "
-            "Boost duration limit: %s; total startup limit: %s. Hold RB throughout."
-            % (self.startup_gate.boost_speed, target, boost_limit, startup_limit)
+            "Startup mode: %s. Boost duration limit: %s; total startup limit: %s. "
+            "Hold RB throughout."
+            % (startup_mode, boost_limit, startup_limit)
         )
 
     def experiment_joy_callback(self, message):
