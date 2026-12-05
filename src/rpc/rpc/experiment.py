@@ -27,7 +27,7 @@ def make_warmup_inputs(horizon, model_dt, speed):
 
 @dataclass
 class StartupGate:
-    """Reach target speed, then hold motion; only near-zero speed resets the timer."""
+    """Enter the target speed band, then hold motion until scene preparation."""
 
     target_speed: float
     acceleration: float = 3.0
@@ -37,6 +37,7 @@ class StartupGate:
     max_step_time: float = 0.2
     boost_speed: float = 1.0
     boost_duration: float = 0.0
+    speed_tolerance: float = 0.1
 
     def __post_init__(self):
         values = (
@@ -63,6 +64,14 @@ class StartupGate:
             or not 0.0 <= self.zero_speed_threshold < self.target_speed
         ):
             raise ValueError("startup_zero_speed_threshold must be nonnegative and below startup_speed")
+        if (
+            not math.isfinite(self.speed_tolerance)
+            or not 0.0 <= self.speed_tolerance < self.target_speed - self.zero_speed_threshold
+        ):
+            raise ValueError(
+                "startup_speed_tolerance must be finite, nonnegative, and keep "
+                "the lower speed bound above startup_zero_speed_threshold"
+            )
         if 0.0 < self.startup_timeout <= self.stable_duration:
             raise ValueError("startup_timeout must exceed startup_stable_duration")
         self.reset()
@@ -94,6 +103,8 @@ class StartupGate:
             return 0.0
         if self.phase in {"PREPARING", "RUNNING"}:
             return None
+        minimum_speed = self.target_speed - self.speed_tolerance
+        maximum_speed = self.target_speed + self.speed_tolerance
         if self.phase == "WAITING":
             self.phase = "STARTUP"
             self.started_at = now
@@ -101,7 +112,7 @@ class StartupGate:
             self.command_speed = min(self.target_speed, max(0.0, speed))
             if (
                 self.boost_speed > self.target_speed
-                and speed < self.target_speed
+                and speed < minimum_speed
             ):
                 self.phase = "BOOSTING"
                 self.boost_started_at = now
@@ -110,8 +121,8 @@ class StartupGate:
             return 0.0
 
         if self.phase == "BOOSTING":
-            if speed >= self.target_speed:
-                # Hold the experiment speed only after measured speed reaches it.
+            if speed >= minimum_speed:
+                # Stop boosting at the lower bound; overspeed must settle into the band.
                 self.command_speed = self.target_speed
                 self.last_tick = now
                 self.phase = "STARTUP"
@@ -132,7 +143,10 @@ class StartupGate:
         at_command_target = abs(self.command_speed - self.target_speed) <= 1.0e-9
         if speed <= self.zero_speed_threshold:
             self.stable_since = None
-        elif self.stable_since is None and at_command_target and speed >= self.target_speed:
+        elif (
+            self.stable_since is None and at_command_target
+            and minimum_speed <= speed <= maximum_speed
+        ):
             self.stable_since = now
         if self.stable_since is not None:
             self.phase = "STABILIZING"
@@ -157,6 +171,7 @@ class ExperimentNodeMixin:
             "manual_button": 4,
             "startup_speed": -1.0,
             "startup_acceleration": 3.0,
+            "startup_speed_tolerance": 0.1,
             "startup_zero_speed_threshold": 0.1,
             "startup_stable_duration": 1.0,
             "startup_timeout": 0.0,
@@ -180,6 +195,7 @@ class ExperimentNodeMixin:
         self.startup_gate = StartupGate(
             target_speed=target,
             acceleration=acceleration,
+            speed_tolerance=float(values["startup_speed_tolerance"]),
             zero_speed_threshold=float(values["startup_zero_speed_threshold"]),
             stable_duration=float(values["startup_stable_duration"]),
             startup_timeout=float(values["startup_timeout"]),
@@ -219,10 +235,12 @@ class ExperimentNodeMixin:
             qos_profile_sensor_data,
         )
         self.get_logger().info(
-            "WAITING: hold RB to reach %.3f m/s, then keep moving for %.1f s. "
+            "WAITING: hold RB to enter [%.3f, %.3f] m/s, then keep moving for %.1f s. "
             "Only speed <= %.3f m/s resets the timer; the real scene is created afterward. Recording starts "
             "with the first published controller command."
-            % (target, self.startup_gate.stable_duration, self.startup_gate.zero_speed_threshold)
+            % (target - self.startup_gate.speed_tolerance,
+               target + self.startup_gate.speed_tolerance,
+               self.startup_gate.stable_duration, self.startup_gate.zero_speed_threshold)
         )
         boost_limit = (
             "%.2f s" % self.startup_gate.boost_duration
@@ -233,8 +251,8 @@ class ExperimentNodeMixin:
             if self.startup_gate.startup_timeout > 0.0 else "disabled"
         )
         startup_mode = (
-            "boost %.3f m/s until measured speed reaches target %.3f m/s"
-            % (self.startup_gate.boost_speed, target)
+            "boost %.3f m/s until measured speed reaches lower bound %.3f m/s"
+            % (self.startup_gate.boost_speed, target - self.startup_gate.speed_tolerance)
             if self.startup_gate.boost_speed > target
             else "ramp %.3f m/s^2 to target %.3f m/s" % (acceleration, target)
         )

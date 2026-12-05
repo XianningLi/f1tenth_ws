@@ -21,22 +21,25 @@ On launch, the node first runs three synthetic inference/rollout passes without
 creating a real scene, publishing drive commands, or recording experiment data.
 After warmup, hold RB to start vehicle startup. By default the speed command
 ramps at 3.0 m/s^2 to the 2.0 m/s startup/tracking target, with zero steering.
-It remains at 2.0 m/s until measured speed reaches the target, then holds that
+It remains at 2.0 m/s until measured speed enters the inclusive 1.9--2.1 m/s
+band, then holds that
 command for the one-second motion-hold check. The requested command ramp is not
 a guarantee of physical acceleration. The retained optional 1.0 m/s breakaway
 command is below the new target, so it does not trigger by default. A deliberately
 configured boost above the startup target bypasses the ramp until measured speed
-reaches the target, then returns to that speed. Set `startup_boost_speed:=0.0`
+reaches the lower bound, then returns to the target. Set `startup_boost_speed:=0.0`
 to disable this optional boost explicitly.
 `startup_boost_duration` and `startup_timeout` both default to 0.0 (disabled).
 Positive values enable optional duration cutoffs. RB release, LB takeover,
 and feedback timeouts still stop the autonomous command. A manual run-up is
 supported: hold LB through node startup, then release LB and hold RB. The node
-still waits for the initial speed to be reached and the hold interval to finish.
+still waits for the accepted speed band and the hold interval to finish.
 The default startup speed follows `virtual_reference_speed`. Once measured
-speed reaches or exceeds that target, the timer runs for 1.0 second. Only speed
+speed enters `[target - startup_speed_tolerance, target + startup_speed_tolerance]`
+(default tolerance 0.1 m/s), with the speed command at its target, the timer runs
+for 1.0 second. An initial speed above 2.1 m/s must return to the band first. Only speed
 at or below `startup_zero_speed_threshold` (0.1 m/s by default) resets it;
-other speed fluctuations do not. A near-stop requires reaching the target again
+other speed fluctuations do not, even outside the entry band. A near-stop requires entering the band again
 before restarting the timer. After the hold, the node creates the virtual road at the current vehicle
 pose and calculates its first controller command. The experiment clock starts
 only when that first command is successfully published. Its first CSV row has
@@ -55,6 +58,7 @@ subscribes to `/joy` as well as `/pf/pose/odom`.
 ```bash
 ros2 launch rpc rpc_launch.py \
   virtual_reference_speed:=2.0 startup_acceleration:=3.0 \
+  startup_speed_tolerance:=0.1 \
   startup_stable_duration:=1.0
 ```
 

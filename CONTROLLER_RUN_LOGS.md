@@ -6,7 +6,7 @@ published controller command, after computational warmup and vehicle startup.
 
 As of 2026-12-04, all three default scenarios use a 2.0 m/s startup/tracking
 target and a 3.0 m/s^2 startup speed-command ramp. After measured speed first
-reaches the target, request 2.0 m/s for the one-second motion hold before scene
+enters the inclusive 1.9--2.1 m/s band, request 2.0 m/s for the one-second motion hold before scene
 creation. Older logs, including the November 28 runs, retain their original
 reference speeds; read `reference_0_v` rather than assuming the current default.
 
@@ -22,21 +22,23 @@ reference speeds; read `reference_0_v` rather than assuming the current default.
 2. Hold RB (button index 5). The default `STARTUP` ramps the speed command at
    3.0 m/s^2 to 2.0 m/s, with zero steering. Commands do not exceed the startup
    target. Once the command reaches 2.0 m/s, keep requesting it until measured
-   speed first reaches the target. The command ramp needs about 0.67 s from
+   speed first enters the inclusive 1.9--2.1 m/s band. The command ramp needs about 0.67 s from
    zero with regular callbacks, but actual acceleration depends on the vehicle.
    The retained optional `startup_boost_speed=1.0` is below the new target, so
    it does not trigger by default. If explicitly configured above the startup
    target, `BOOSTING` instead sends that breakaway speed directly until the
-   measured target is reached, then returns to the target. This optional boost
+   measured lower speed bound is reached, then returns to the target. Overspeed
+   above the upper bound must settle into the band before the timer can start. This optional boost
    is a speed request, not a current/duty-cycle override, and bypasses the ramp.
    Startup and boost duration cutoffs remain disabled by default. Positive
    timeout parameters enable them. Only one boost is issued per RB hold.
-3. Once the command is at the target and measured speed reaches or exceeds it,
+3. Once the command is at the target and measured speed is within the inclusive
+   startup band (1.9--2.1 m/s by default),
    enter `STABILIZING` and start the hold timer. Speed fluctuations no longer
    reset this timer. Only measured speed at or below
    `startup_zero_speed_threshold` (0.1 m/s by default) clears the timer while
    autonomous enable and fresh feedback remain valid. After a near-stop, wait
-   for measured speed to reach the target again before restarting the timer.
+   for measured speed to enter the band again before restarting the timer.
    RB release, LB takeover, and feedback loss still cancel the startup process.
 4. After 1.0 consecutive second by default, enter `PREPARING`. Capture the
    vehicle's current position and heading as the real virtual-road origin,
@@ -57,6 +59,14 @@ The initial speed (`startup_speed`) and tracking target
 `virtual_reference_speed`; both default to an effective 2.0 m/s. In waypoint
 mode, the waypoint file remains fixed and is not relocated at experiment start.
 
+`startup_speed_tolerance=0.1` defines the inclusive qualification interval
+`[startup_target - tolerance, startup_target + tolerance]` in m/s. It does not
+change either the requested startup speed or the tracking target. In particular,
+1.95 m/s qualifies without first crossing 2.0 m/s; an initial speed above
+2.1 m/s does not qualify until it returns to the band. This is an entry condition,
+not a continuous one-second in-band requirement: once latched, only near-zero
+speed resets the hold timer, preserving the existing experiment rule.
+
 The existing `virtual_lane_change_delay` is measured from the first published
 controller command, not from node startup, acceleration, or scene preparation.
 The first reference uses experiment time zero. Subsequent references use the
@@ -72,10 +82,10 @@ The ramp and any optional boost are validated against the vehicle/checkpoint
 limits. Default startup acceleration is 3.0 m/s^2, matching the bundled models'
 maximum acceleration. This is a requested speed-command slope, not a guarantee
 of measured physical acceleration. The default ramp tops out at 2.0 m/s and
-does not time out while waiting for the measured target. The optional 1.0 m/s
+does not time out while waiting for measured speed to enter the band. The optional 1.0 m/s
 boost is inactive at this target; set `startup_boost_speed:=0.0` to disable it
 explicitly, or override it deliberately for another startup experiment.
-After reaching the target, no automatic repeated pulses are issued if the car
+After entering the band, no automatic repeated pulses are issued if the car
 stalls again. Both `startup_boost_duration` and `startup_timeout` now default to
 0.0 (disabled); positive values re-enable the corresponding duration limits.
 The boost stays at its configured value rather than increasing with time.
@@ -92,13 +102,14 @@ resets the program's startup/settling state.
 
 At RB handover, the measured speed determines the next action. With the default
 2.0 m/s initial speed, a lower speed receives the 3.0 m/s^2 command ramp toward
-2.0 m/s. A speed already at the target starts the settling check. A higher speed
-gets a 2.0 m/s command and can start the hold timer immediately because the
-target has already been reached or exceeded. After initially reaching the
-target, every case requires 1.0 second of continued forward motion above
+2.0 m/s. A speed within 1.9--2.1 m/s starts the settling check once the command
+has reached 2.0 m/s. A speed above 2.1 m/s gets a 2.0 m/s command but must first
+return to the accepted band. After initially entering the band, every case
+requires 1.0 second of continued forward motion above
 0.1 m/s before scene creation. The actual initial speed can differ from the
 requested startup speed; the first CSV state records that measured value.
-This replaces the previous +/-0.05 m/s speed-error tolerance rule. Manual driving,
+The +/-0.1 m/s band qualifies entry only; it does not restore the old continuous
+speed-error reset rule. Manual driving,
 warmup, and settling do not create scene data or start the experiment clock.
 
 Fresh joystick and odometry messages are required. Losing either stream for
@@ -429,6 +440,7 @@ time and must not be replaced by fixed global coordinates for every experiment.
     "virtual_lane_change_delay": 2.0,
     "startup_speed": -1.0,
     "startup_acceleration": 3.0,
+    "startup_speed_tolerance": 0.1,
     "startup_boost_speed": 1.0,
     "startup_boost_duration": 0.0,
     "startup_zero_speed_threshold": 0.1,
@@ -504,15 +516,15 @@ a new independent file; global coordinates can differ between experiments.
 | Stage | Behavior | Experiment CSV/time |
 | --- | --- | --- |
 | Node startup | Three synthetic controller warmups | No real scene, commands, or experiment CSV |
-| RB run-up | Ramp the speed request at 3.0 m/s^2 up to 2.0 m/s; wait until measured speed first reaches 2.0 m/s | Not recorded |
-| Motion hold | Continue for 1.0 s; reset only if speed is at or below 0.1 m/s, then require reaching the target again | Not recorded |
+| RB run-up | Ramp the speed request at 3.0 m/s^2 up to 2.0 m/s; wait until measured speed first enters 1.9--2.1 m/s, including both endpoints | Not recorded |
+| Motion hold | Continue for 1.0 s; reset only if speed is at or below 0.1 m/s, then require entry into the band again | Not recorded |
 | Scene preparation | Fix road origin/heading at the current pose and compute the first formal command | Experiment clock not started |
 | First successful command publication | Begin formal control and create the experiment log | `t=0`, first row has `experiment_time_sec=0.0` |
 | `0 <= t < 2.0 s` | Track initial lane center `d_ref=0.0 m`, with speed reference 2.0 m/s | Recorded |
 | `t >= 2.0 s` | Track left lane center `d_ref=0.3 m`, with speed reference still 2.0 m/s | Recorded |
 | End/abort | RB release, LB takeover, stale feedback, calculation failure, or node shutdown | Close the file; no guaranteed end row |
 
-The hold only checks continued motion after first reaching the target. It does
+The hold only checks continued motion after first entering the accepted band. It does
 not guarantee that the actual initial speed or subsequent measured speed is
 exactly 2.0 m/s. Startup time limits are disabled by default; feedback/deadman
 checks still apply. Keep a straight run-up area available.
@@ -626,10 +638,11 @@ All three launch files expose the same startup parameters:
 | `warmup_iterations` | `3` | Synthetic controller calculations before waiting for RB |
 | `startup_speed` | `-1.0` | Initial speed in m/s; -1 uses the tracking reference |
 | `startup_acceleration` | `3.0` | Speed-command ramp rate in m/s^2, bounded by model limits |
+| `startup_speed_tolerance` | `0.1` | Inclusive startup qualification half-width in m/s; lower bound must remain above the near-zero threshold |
 | `startup_boost_speed` | `1.0` | Optional breakaway request in m/s; inactive below the default 2.0 m/s target; 0 disables |
 | `startup_boost_duration` | `0.0` | Optional boost duration limit in s; 0 disables |
 | `startup_zero_speed_threshold` | `0.1` | Near-zero speed in m/s that resets the hold timer; must be below startup speed |
-| `startup_stable_duration` | `1.0` | Required motion-hold duration after reaching the target in s |
+| `startup_stable_duration` | `1.0` | Required motion-hold duration after entering the startup speed band in s |
 | `startup_timeout` | `0.0` | Optional startup/settling duration limit in s; 0 disables |
 | `virtual_reference_speed` | `2.0` | Scenario speed target in m/s |
 | `virtual_lane_change_delay` | `2.0` | Delay from the first controller publication in s |
@@ -667,10 +680,11 @@ All three nodes accept the same startup parameters:
 ```bash
 ros2 launch rpc rpc_launch.py \
   virtual_reference_speed:=2.0 startup_acceleration:=3.0 \
+  startup_speed_tolerance:=0.1 \
   startup_stable_duration:=1.0
 ```
 
-To explicitly reproduce the older 0.6 m/s boosted startup instead:
+To run a lower-speed 0.6 m/s boosted startup instead:
 
 ```bash
 ros2 launch rpc rpc_launch.py \
@@ -678,7 +692,7 @@ ros2 launch rpc rpc_launch.py \
   virtual_reference_speed:=0.6
 ```
 
-The boost continues until the measured startup target is reached while RB is
+The boost continues until the measured lower startup bound is reached while RB is
 held and feedback remains fresh. Boost does not change controller warmup, scenario generation, the
 one-second motion-hold test, or the first-publication definition of time zero.
 

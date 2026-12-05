@@ -74,12 +74,17 @@ controller package can be built independently:
    creating the real scene, or writing experiment CSV data.
 2. Hold RB to start. Ramp the speed command at 3.0 m/s^2 to the 2.0 m/s target,
    with zero steering, and continue requesting 2.0 m/s until measured speed
-   reaches it. Actual physical acceleration depends on the vehicle. The optional
+   enters the inclusive 1.9--2.1 m/s band. The ROS parameter
+   `startup_speed_tolerance=0.1` sets this band around the startup target; it
+   does not change the 2.0 m/s speed command. An initial overspeed above 2.1 m/s
+   must return to the band first. Actual physical acceleration depends on the vehicle. The optional
    1.0 m/s boost is below the target and therefore inactive by default. Optional
    boost and startup time limits are disabled by default, as in MPC/RPC.
-3. After first reaching the target, keep moving for one second. Only measured
-   speed at or below 0.1 m/s resets the timer; reaching the target is required
-   again after a near-stop. This is not a tight speed-tolerance check.
+3. After first entering the band with the speed command at its target, keep
+   moving for one second. Only measured speed at or below 0.1 m/s resets the
+   timer; entry into the band is required again after a near-stop. Other speed
+   fluctuations do not reset the timer. This is an entry-band check, not a
+   continuous one-second speed-stability requirement.
 4. Generate the real scene from the current pose, infer the first sequence,
    and begin experiment time at the first successful controller publication.
    The first CSV row has experiment time zero. Change the target lane after

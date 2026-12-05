@@ -62,13 +62,13 @@ def test_boost_is_cancelled_by_feedback_loss_or_rb_release(experiment, feedback_
     assert gate.phase == ("ABORTED" if enabled else "WAITING")
 
 
-def test_moving_vehicle_below_target_keeps_boosting_until_target(experiment):
+def test_moving_vehicle_below_band_keeps_boosting_until_lower_bound(experiment):
     gate = experiment.StartupGate(target_speed=0.6)
     assert gate.update(0.0, 0.3, True, True) == 1.0
     assert gate.phase == "BOOSTING"
-    assert gate.update(0.1, 0.59, True, True) == 1.0
+    assert gate.update(0.1, 0.49, True, True) == 1.0
     assert gate.stable_since is None
-    assert gate.update(0.2, 0.6, True, True) == 0.6
+    assert gate.update(0.2, 0.5, True, True) == 0.6
     assert gate.phase == "STABILIZING"
 
 
@@ -102,6 +102,9 @@ def test_requires_one_full_second_of_measured_speed_stability(experiment):
 def test_startup_never_commands_above_target_when_already_moving(experiment):
     gate = experiment.StartupGate(target_speed=0.6)
     assert gate.update(0.0, 1.0, True, True) == 0.6
+    assert gate.phase == "STARTUP"
+    assert gate.stable_since is None
+    assert gate.update(0.1, 0.7, True, True) == 0.6
     assert gate.phase == "STABILIZING"
 
 
@@ -190,10 +193,10 @@ def test_two_mps_startup_waits_for_measured_target_not_just_command(experiment):
     for step in range(8):
         gate.update(step * 0.1, 0.0, True, True)
     for now in (1.0, 5.0, 16.0, 30.0):
-        assert gate.update(now, 1.9, True, True) == 2.0
+        assert gate.update(now, 1.89, True, True) == 2.0
         assert gate.phase == "STARTUP"
         assert gate.stable_since is None
-    gate.update(30.1, 2.0, True, True)
+    gate.update(30.1, 1.9, True, True)
     assert gate.update(31.09, 2.0, True, True) == 2.0
     assert gate.update(31.11, 2.0, True, True) is None
 
@@ -205,11 +208,83 @@ def test_two_mps_hold_keeps_existing_near_zero_reset_rule(experiment):
     assert gate.stable_since == 0.0
     gate.update(0.5, 0.1, True, True)
     assert gate.stable_since is None
-    gate.update(0.6, 1.9, True, True)
+    gate.update(0.6, 1.89, True, True)
     assert gate.stable_since is None
-    gate.update(0.7, 2.0, True, True)
+    gate.update(0.7, 1.9, True, True)
     assert gate.update(1.69, 2.0, True, True) == 2.0
     assert gate.update(1.71, 2.0, True, True) is None
+
+
+@pytest.mark.parametrize("measured_speed", [1.9, 1.95, 2.0, 2.05, 2.1])
+def test_two_mps_startup_accepts_inclusive_speed_band(experiment, measured_speed):
+    gate = experiment.StartupGate(target_speed=2.0)
+    for step in range(8):
+        gate.update(step * 0.1, 0.0, True, True)
+    assert gate.update(0.8, measured_speed, True, True) == 2.0
+    assert gate.phase == "STABILIZING"
+    assert gate.stable_since == 0.8
+    assert gate.target_speed == 2.0
+    assert gate.update(1.79, measured_speed, True, True) == 2.0
+    assert gate.update(1.81, measured_speed, True, True) is None
+    assert gate.phase == "PREPARING"
+
+
+@pytest.mark.parametrize("measured_speed", [1.899999, 2.100001, 2.5])
+def test_two_mps_startup_rejects_initial_speed_outside_band(experiment, measured_speed):
+    gate = experiment.StartupGate(target_speed=2.0)
+    for step in range(8):
+        gate.update(step * 0.1, 0.0, True, True)
+    for now in (0.8, 1.8, 5.0):
+        assert gate.update(now, measured_speed, True, True) == 2.0
+        assert gate.stable_since is None
+        assert gate.phase == "STARTUP"
+    gate.update(5.1, 2.1, True, True)
+    assert gate.phase == "STABILIZING"
+    assert gate.update(6.11, 2.1, True, True) is None
+
+
+def test_speed_band_regression_for_car_that_never_reaches_exact_target(experiment):
+    gate = experiment.StartupGate(target_speed=2.0)
+    assert gate.update(0.0, 1.95, True, True) == 1.95
+    assert gate.update(0.1, 1.95, True, True) == 2.0
+    assert gate.stable_since == 0.1
+    assert gate.update(1.09, 1.95, True, True) == 2.0
+    assert gate.update(1.11, 1.95, True, True) is None
+
+
+def test_speed_band_does_not_reset_hold_for_nonzero_fluctuations(experiment):
+    gate = experiment.StartupGate(target_speed=2.0)
+    gate.update(0.0, 2.1, True, True)
+    for now, speed in ((0.2, 1.8), (0.4, 2.2), (0.99, 1.5)):
+        assert gate.update(now, speed, True, True) == 2.0
+        assert gate.stable_since == 0.0
+    assert gate.update(1.01, 1.8, True, True) is None
+
+
+def test_optional_boost_stops_at_lower_bound_but_overspeed_does_not_qualify(experiment):
+    gate = experiment.StartupGate(target_speed=2.0, boost_speed=2.5)
+    assert gate.update(0.0, 0.0, True, True) == 2.5
+    assert gate.update(0.1, 2.2, True, True) == 2.0
+    assert gate.phase == "STARTUP"
+    assert gate.stable_since is None
+    assert gate.update(0.2, 2.1, True, True) == 2.0
+    assert gate.phase == "STABILIZING"
+
+
+@pytest.mark.parametrize("tolerance", [-0.1, 1.9, 2.5, float("nan"), float("inf")])
+def test_invalid_speed_tolerance_is_rejected(experiment, tolerance):
+    with pytest.raises(ValueError, match="startup_speed_tolerance"):
+        experiment.StartupGate(target_speed=2.0, speed_tolerance=tolerance)
+
+
+def test_zero_speed_tolerance_requires_exact_target(experiment):
+    gate = experiment.StartupGate(target_speed=2.0, speed_tolerance=0.0)
+    gate.update(0.0, 2.01, True, True)
+    assert gate.stable_since is None
+    gate.update(0.1, 1.99, True, True)
+    assert gate.stable_since is None
+    gate.update(0.2, 2.0, True, True)
+    assert gate.stable_since == 0.2
 
 
 def test_all_node_and_launch_defaults_select_two_mps_fast_startup():
@@ -226,6 +301,7 @@ def test_all_node_and_launch_defaults_select_two_mps_fast_startup():
         assert float(defaults["virtual_reference_speed"]) == 2.0
         assert float(defaults["startup_speed"]) == -1.0
         assert float(defaults["startup_acceleration"]) == 3.0
+        assert float(defaults["startup_speed_tolerance"]) == 0.1
         assert float(defaults["startup_stable_duration"]) == 1.0
         assert float(defaults["startup_boost_speed"]) < 2.0
         assert float(defaults["startup_timeout"]) == 0.0
@@ -367,23 +443,26 @@ def test_scenario_and_csv_start_only_after_settling_and_restart_per_hold(node, t
     node.close_experiment()
 
 
-def test_two_mps_run_up_and_hold_do_not_create_scene_or_csv(node, experiment, tmp_path):
+@pytest.mark.parametrize("measured_speed", [1.9, 1.95, 2.0, 2.1])
+def test_two_mps_run_up_and_hold_do_not_create_scene_or_csv(node, experiment, tmp_path, measured_speed):
     node.virtual_reference_speed = 2.0
     node.setup_experiment(experiment.__name__.split(".")[0].upper(), 2, 6.0, 3.0)
     assert node.startup_gate.target_speed == 2.0
     assert node.startup_gate.acceleration == 3.0
+    assert node.startup_gate.speed_tolerance == 0.1
+    assert any("[1.900, 2.100] m/s" in message for message in node.messages)
     for step in range(8):
         assert not node.tick(step * 0.1, speed=min(1.8, step * 0.2))
         assert node.commands[-1][0] == pytest.approx(min(2.0, step * 0.3))
         assert node.commands[-1][1] == 0.0
         assert not node.scenarios
         assert not list(tmp_path.glob("*.csv"))
-    assert not node.tick(0.8, speed=2.0)
-    assert not node.tick(1.79, speed=2.0)
+    assert not node.tick(0.8, speed=measured_speed)
+    assert not node.tick(1.79, speed=measured_speed)
     assert not node.scenarios
     assert not list(tmp_path.glob("*.csv"))
-    assert node.tick(1.81, speed=2.0)
-    assert node.scenarios[0][2] == 2.0
+    assert node.tick(1.81, speed=measured_speed)
+    assert node.scenarios[0][2] == measured_speed
     assert node.experiment_start_time is None
     assert node.run_logger is None
     assert node.publish_controller_command(SimpleNamespace(
@@ -393,7 +472,7 @@ def test_two_mps_run_up_and_hold_do_not_create_scene_or_csv(node, experiment, tm
     reference = np.zeros((4, 3))
     reference[2] = 2.0
     node.write_run_log(
-        status="ok", timings={}, state=np.array([1.81, 2.0, 2.0, 0.4]),
+        status="ok", timings={}, state=np.array([1.81, 2.0, measured_speed, 0.4]),
         reference=reference, predicted_states=reference,
         predicted_controls=np.zeros((2, 2)), command_acceleration=0.0,
         command_steering=0.0, command_speed=2.0,
@@ -401,9 +480,36 @@ def test_two_mps_run_up_and_hold_do_not_create_scene_or_csv(node, experiment, tm
     with node.run_logger.path.open(newline="") as stream:
         row = next(csv.DictReader(stream))
     assert row["experiment_time_sec"] == "0.0"
-    assert float(row["state_v"]) == 2.0
+    assert float(row["state_v"]) == measured_speed
     assert float(row["reference_0_v"]) == 2.0
     assert float(row["command_speed"]) == 2.0
+    node.close_experiment()
+
+
+def test_node_passes_configured_speed_tolerance_to_startup_gate(node, experiment):
+    node.virtual_reference_speed = 2.0
+    node.parameters["startup_speed_tolerance"] = 0.2
+    node.setup_experiment(experiment.__name__.split(".")[0].upper(), 2, 6.0, 3.0)
+    assert node.startup_gate.speed_tolerance == 0.2
+    assert not node.tick(0.0, speed=2.15)
+    assert node.startup_gate.phase == "STABILIZING"
+    assert node.commands[-1] == (2.0, 0.0)
+    assert node.tick(1.01, speed=2.15)
+    assert node.scenarios[0][2] == 2.15
+    assert node.virtual_reference_speed == 2.0
+    node.close_experiment()
+
+
+def test_speed_band_follows_startup_target_not_different_tracking_target(node, experiment):
+    node.virtual_reference_speed = 2.0
+    node.parameters["startup_speed"] = 1.0
+    node.setup_experiment(experiment.__name__.split(".")[0].upper(), 2, 6.0, 3.0)
+    assert node.startup_gate.target_speed == 1.0
+    assert not node.tick(0.0, speed=1.1)
+    assert node.startup_gate.phase == "STABILIZING"
+    assert node.commands[-1] == (1.0, 0.0)
+    assert node.tick(1.01, speed=1.1)
+    assert node.virtual_reference_speed == 2.0
     node.close_experiment()
 
 
@@ -494,7 +600,7 @@ def test_manual_run_up_waits_for_rb_and_settles_at_target_before_scene(
     else:
         assert node.commands[-1] == (0.6, 0.0)
         if manual_speed > 0.6:
-            assert node.startup_gate.stable_since == 1.1
+            assert node.startup_gate.stable_since is None
     node.tick(1.2, speed=0.6)
     stable_since = node.startup_gate.stable_since
     assert not node.tick(stable_since + 0.99, speed=0.6)
