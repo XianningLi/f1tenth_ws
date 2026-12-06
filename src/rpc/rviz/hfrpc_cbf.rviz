@@ -1,0 +1,63 @@
+Panels:
+  - Class: rviz_common/Displays
+    Name: Displays
+Visualization Manager:
+  Class: ""
+  Global Options:
+    Fixed Frame: map
+    Background Color: 35; 35; 40
+    Frame Rate: 30
+  Displays:
+    - Class: rviz_default_plugins/Grid
+      Name: Grid
+      Enabled: true
+      Cell Size: 1
+      Plane Cell Count: 100
+    - Class: rviz_default_plugins/MarkerArray
+      Name: Virtual road
+      Enabled: true
+      Topic:
+        Value: /virtual_road
+        Reliability Policy: Reliable
+        Durability Policy: Volatile
+        Depth: 1
+    - Class: rviz_default_plugins/MarkerArray
+      Name: Ego and traffic
+      Enabled: true
+      Topic:
+        Value: /cbf/vehicles
+        Reliability Policy: Reliable
+        Durability Policy: Volatile
+        Depth: 1
+    - Class: rviz_default_plugins/MarkerArray
+      Name: Unsafe regions h less than zero
+      Enabled: true
+      Topic:
+        Value: /cbf/unsafe_regions
+        Reliability Policy: Reliable
+        Durability Policy: Volatile
+        Depth: 1
+    - Class: rviz_default_plugins/Marker
+      Name: Reference trajectory
+      Enabled: true
+      Topic:
+        Value: /ref_trajectory
+        Depth: 1
+    - Class: rviz_default_plugins/Marker
+      Name: Nominal rollout with filtered first input
+      Enabled: true
+      Topic:
+        Value: /opt_trajectory
+        Depth: 1
+  Views:
+    Current:
+      Class: rviz_default_plugins/TopDownOrtho
+      Name: Top view
+      Target Frame: hfrpc_cbf_follow
+      Scale: 60
+      X: 0
+      Y: 0
+      Angle: 0
+Window Geometry:
+  Width: 1280
+  Height: 800

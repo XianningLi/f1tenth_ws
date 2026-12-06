@@ -8,17 +8,22 @@ ament_python_install_package(${PROJECT_NAME})
 
 install(PROGRAMS
   scripts/rpc_node.py
+  scripts/hfrpc_cbf_node.py
+  scripts/hfrpc_cbf_sim.py
   DESTINATION lib/${PROJECT_NAME}
 )
 
 install(DIRECTORY
   launch
   models
+  config
+  rviz
   DESTINATION share/${PROJECT_NAME}
 )
 
 install(FILES
   README.md
+  HFRPC_CBF.md
   DESTINATION share/${PROJECT_NAME}
 )
 

@@ -811,6 +811,7 @@ def test_real_controller_callbacks_gate_scene_solve_and_csv(node, experiment, tm
         "virtual_reference_trajectory", "calc_virtual_ref_trajectory",
         "state_from_odometry",
         "warmup_controller",
+        "filter_control", "command_period",
     }
     controller_class.bases = []
     controller_class.body = [

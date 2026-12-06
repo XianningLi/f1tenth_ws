@@ -1,0 +1,25 @@
+hfrpc_cbf_node:
+  ros__parameters:
+    virtual_road_mode: true
+    virtual_lane_width: 0.6
+    virtual_road_length: 60.0
+    virtual_reference_speed: 2.0
+    virtual_lane_change_delay: 2.0
+    control_period: 0.05
+    startup_speed: 2.0
+    cbf_mode: M
+    cbf_tau: 1.0
+    cbf_buffer: 0.5
+    cbf_lateral_radius: 0.45
+    cbf_gamma: 0.5
+    cbf_rho: 0.0
+    cbf_steering_weight: 100.0
+    body_rear: -0.12
+    body_front: 0.39
+    body_half_width: 0.15
+    body_clearance: 0.001
+    lc_distance: 3.0
+    lt_distance: 3.6
+    lc_speed: 1.6
+    lt_speed: 1.8
+    unsafe_display_extent: 20.0

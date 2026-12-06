@@ -1,5 +1,9 @@
 # RPC 神经网络控制节点
 
+新增 **HFRPC-CBF 控制节点、虚拟周车与 RViz2 不安全区域显示**，详见
+[HFRPC_CBF.md](HFRPC_CBF.md)。独立仿真入口：
+`ros2 launch rpc hfrpc_cbf_demo_launch.py`。
+
 `rpc_node` 保持现有 MPC 节点的 ROS 接口和参考轨迹生成方式，但把在线
 CVXPY/OSQP 求解替换为训练好的 RPC/HFRPC 网络。网络每次输出一步控制量
 `[acceleration, steering_angle]`，节点再用非线性运动学自行车模型递推整个预测

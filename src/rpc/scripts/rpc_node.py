@@ -25,8 +25,8 @@ from rpc.trajectory import load_waypoints, waypoint_reference_trajectory
 class RPC(ExperimentNodeMixin, Node):
     """Drop-in neural counterpart to the existing MPC tracker node."""
 
-    def __init__(self) -> None:
-        super().__init__("rpc_node")
+    def __init__(self, node_name="rpc_node") -> None:
+        super().__init__(node_name)
         default_model_path = str(
             get_package_share_directory("rpc") + "/models/hfrpc.pt"
         )
@@ -207,6 +207,7 @@ class RPC(ExperimentNodeMixin, Node):
             actual_control = clip_control(
                 self.controller.act(features), self.controller.vehicle
             )
+            actual_control = self.filter_control(state, actual_control)
             control_inference_ms = (
                 time.perf_counter_ns() - inference_start_ns
             ) / 1.0e6
@@ -259,7 +260,7 @@ class RPC(ExperimentNodeMixin, Node):
         steering = float(actual_control[1])
         speed_command = float(
             np.clip(
-                state[2] + acceleration * self.controller.model_dt,
+                state[2] + acceleration * self.command_period(),
                 self.controller.vehicle.min_speed,
                 self.controller.vehicle.max_speed,
             )
@@ -312,6 +313,13 @@ class RPC(ExperimentNodeMixin, Node):
                 speed_command,
             )
         )
+
+    def filter_control(self, state, nominal):
+        """Extension point for safety filters; the original RPC is unchanged."""
+        return nominal
+
+    def command_period(self):
+        return self.controller.model_dt
 
     @staticmethod
     def state_from_odometry(message: Odometry) -> np.ndarray:
